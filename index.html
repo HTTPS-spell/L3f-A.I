@@ -1,0 +1,161 @@
+import requests
+from bs4 import BeautifulSoup
+from transformers import pipeline, BlipProcessor, BlipForConditionalGeneration
+from PIL import Image
+import torch
+
+# ==============================
+# CONFIGURAÇÃO
+# ==============================
+
+device = 0 if torch.cuda.is_available() else -1
+
+# Modelo principal de linguagem
+gerador = pipeline(
+    "text-generation",
+    model="distilgpt2",
+    device=device
+)
+
+# Resumidor
+resumidor = pipeline(
+    "summarization",
+    model="facebook/bart-large-cnn",
+    device=device
+)
+
+# Modelo de visão
+processor = BlipProcessor.from_pretrained("Salesforce/blip-image-captioning-base")
+modelo_visao = BlipForConditionalGeneration.from_pretrained("Salesforce/blip-image-captioning-base").to("cuda" if torch.cuda.is_available() else "cpu")
+
+# ==============================
+# MEMÓRIA INTELIGENTE
+# ==============================
+
+memoria = []
+
+def adicionar_memoria(texto):
+    memoria.append(texto)
+    if len(memoria) > 10:
+        memoria.pop(0)
+
+def contexto_memoria():
+    return "\n".join(memoria)
+
+# ==============================
+# BUSCA PROFUNDA
+# ==============================
+
+def buscar_web(pergunta):
+    headers = {"User-Agent": "Mozilla/5.0"}
+    url = f"https://www.bing.com/search?q={pergunta}"
+    r = requests.get(url, headers=headers)
+    soup = BeautifulSoup(r.text, "html.parser")
+    
+    links = []
+    for a in soup.find_all("a", href=True):
+        if a["href"].startswith("http"):
+            links.append(a["href"])
+    
+    conteudo = ""
+    for link in links[:3]:
+        try:
+            page = requests.get(link, headers=headers, timeout=5)
+            sopa = BeautifulSoup(page.text, "html.parser")
+            paragrafos = sopa.find_all("p")
+            for p in paragrafos[:5]:
+                conteudo += p.text + " "
+        except:
+            continue
+    
+    return conteudo[:3000]
+
+# ==============================
+# VISÃO COMPUTACIONAL
+# ==============================
+
+def analisar_imagem(caminho):
+    imagem = Image.open(caminho).convert("RGB")
+    inputs = processor(imagem, return_tensors="pt").to("cuda" if torch.cuda.is_available() else "cpu")
+    out = modelo_visao.generate(**inputs)
+    descricao = processor.decode(out[0], skip_special_tokens=True)
+    return descricao
+
+# ==============================
+# SISTEMA DE SEGURANÇA
+# ==============================
+
+def filtro(texto):
+    proibidas = [
+        "como hackear",
+        "crime",
+        "explosivo",
+        "droga",
+        "invadir sistema"
+    ]
+    
+    for p in proibidas:
+        if p in texto.lower():
+            return "Não posso ajudar com isso."
+    
+    return texto
+
+# ==============================
+# GERAÇÃO AVANÇADA
+# ==============================
+
+def gerar_resposta(pergunta):
+    memoria_atual = contexto_memoria()
+    dados_web = buscar_web(pergunta)
+    
+    if len(dados_web) > 800:
+        resumo = resumidor(dados_web[:1500], max_length=200, min_length=50, do_sample=False)[0]["summary_text"]
+    else:
+        resumo = dados_web
+    
+    prompt = f"""
+    Você é uma inteligência artificial extremamente inteligente,
+    clara, organizada e detalhada.
+    
+    Histórico da conversa:
+    {memoria_atual}
+    
+    Informações da internet:
+    {resumo}
+    
+    Pergunta:
+    {pergunta}
+    
+    Responda de forma estruturada, clara e útil.
+    """
+    
+    resposta = gerador(prompt, max_length=500, do_sample=True, temperature=0.7)[0]["generated_text"]
+    
+    resposta = filtro(resposta)
+    
+    adicionar_memoria(f"Usuário: {pergunta}")
+    adicionar_memoria(f"IA: {resposta}")
+    
+    return resposta
+
+# ==============================
+# LOOP PRINCIPAL
+# ==============================
+
+print("IA SUPREMA ONLINE 🤖🔥 (Digite 'sair' para encerrar)")
+print("Para analisar imagem, digite: imagem: nome_do_arquivo.jpg")
+
+while True:
+    entrada = input("\nVocê: ")
+    
+    if entrada.lower() == "sair":
+        break
+    
+    if entrada.startswith("imagem:"):
+        caminho = entrada.replace("imagem:", "").strip()
+        descricao = analisar_imagem(caminho)
+        print("\nIA (análise de imagem):", descricao)
+        continue
+    
+    resposta = gerar_resposta(entrada)
+    print("\nIA:", resposta)
